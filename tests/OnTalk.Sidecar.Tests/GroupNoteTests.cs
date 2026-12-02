@@ -1,5 +1,7 @@
 using OnTalk.Sidecar.Automation;
 using OnTalk.Sidecar.Core;
+using OnTalk.Sidecar.Core.Channels;
+using OnTalk.Sidecar.Storage;
 
 namespace OnTalk.Sidecar.Tests;
 
@@ -93,6 +95,103 @@ public sealed class GroupNoteTests
         var outcome = await GroupNoteDispatcher.RunAsync([Kim, Kim with { Key = "9" }], "안내", null, true, new FakeLog(), fake);
         Assert.Equal(GroupNoteResult.Stopped, outcome.Result);
         Assert.Equal(0, fake.EnsureCount);
+    }
+
+    [Fact]
+    public async Task 스페셜채널_보고는_직접입력한_개설자에게도_발송되고_지시자가_복호화한다()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ontalk-saide-gn-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var now = new DateTimeOffset(2026, 12, 2, 14, 0, 0, KoreanNoteTime.SeoulOffset);
+            // 개설자(관리자·지시자)는 프로필을 '주무관' / '총무과'로 짧게 직접 입력했다.
+            var creator = new ChannelUserProfile("admin01", "홍관리", "주무관", ["총무과"]);
+            var reporterOrg = new ContactPerson("r1", "임보고", "지방행정주사보/주무관", ["예시시", "행정국", "총무과"]);
+            var cid = Guid.NewGuid().ToString("N");
+            var channel = new SpecialChannel(
+                cid, "점검 채널", "", ChannelStatus.Active, 1, 1, ChannelCrypto.GenerateChannelKey(),
+                creator.LoginId, creator.DisplayIdentity, creator.Name, now, now,
+                [
+                    creator.ToMember(cid, ChannelRole.Admin | ChannelRole.Director, isCreator: true),
+                    ChannelMember.FromContactPerson(cid, reporterOrg, ChannelRole.Reporter),
+                ]);
+
+            // 지시자(개설자) 쪽: 채널과 지시를 보관하고 지시를 발송한다.
+            using var dirStore = ProfileStore.Open(root, creator.LoginId);
+            dirStore.SaveChannel(channel);
+            var directive = new ChannelDirective(
+                Guid.NewGuid().ToString("N"), cid, creator.DisplayIdentity, creator.LoginId, creator.Name,
+                "점검 지시", "보고 바랍니다.", DirectivePriority.Normal, null, DirectiveStatus.Open,
+                SyncState.Sent, 1, [], [], now, now);
+            dirStore.SaveDirective(directive);
+            var syncPkt = ChannelProtocol.BuildChannelSync(channel, creator, now);
+            var dirPkt = ChannelProtocol.BuildDirectiveUpsert(channel, directive, creator, now);
+
+            // 보고자 쪽: 초대·지시 쪽지를 열고, 프로필을 '주무관' / '총무과'로 짧게 입력했다.
+            using var repStore = ProfileStore.Open(root, "rep01");
+            Assert.Equal(ChannelIngestStatus.Applied, repStore.IngestChannelPacket(syncPkt.NoteBody, "홍관리", null, now).Status);
+            Assert.Equal(ChannelIngestStatus.Applied, repStore.IngestChannelPacket(dirPkt.NoteBody, "홍관리", null, now).Status);
+            var me = new ChannelUserProfile("rep01", "임보고", "주무관", ["총무과"]);
+            var repChannel = repStore.GetChannel(cid)!;
+            var myMember = repChannel.FindMember(me)!;
+            var report = new ChannelReport(
+                ChannelReport.BuildId(directive.Id, myMember.DisplayIdentity), directive.Id, cid,
+                myMember.DisplayIdentity, me.LoginId, myMember.Name, myMember.Title, myMember.OrgLabel,
+                ReportStatus.Submitted, "처리 완료했습니다.", "", SyncState.PendingSend, 1, [], now, now, null, now);
+            var pkt = ChannelProtocol.BuildReportSubmit(repChannel, report, me, now.AddMinutes(1));
+            var recipients = ChannelProtocol.RecipientsForReportSubmit(repChannel, repStore.GetDirective(directive.Id)!, me);
+            Assert.Equal("홍관리", Assert.Single(recipients).Name);
+
+            // 온톡 '받는 사람 추가' 검색에는 실제 조직도 값(긴 직급·전체 소속)이 나온다.
+            IReadOnlyDictionary<string, IReadOnlyList<PersonRow>> directory = new Dictionary<string, IReadOnlyList<PersonRow>>
+            {
+                ["홍관리"] = [Row("홍관리", "지방행정주사/주무관", "예시시 / 행정국 / 총무과")],
+            };
+
+            // 수정 전 동작(엄격 일치만): 수신자를 찾지 못해 멈춘다.
+            var strict = await GroupNoteDispatcher.RunAsync(recipients, pkt.NoteBody, null, true, new FakeLog(), new FakeAutomation(directory));
+            Assert.Equal(GroupNoteResult.Stopped, strict.Result);
+            Assert.Contains("찾지 못해", strict.Message);
+
+            // 수정 후: 스페셜 채널 보조 매칭으로 발송된다.
+            var log = new FakeLog();
+            var fake = new FakeAutomation(directory);
+            var sent = await GroupNoteDispatcher.RunAsync(recipients, pkt.NoteBody, null, true, log, fake,
+                fallbackMatch: ChannelProtocol.LooseRecipientMatch);
+            Assert.Equal(GroupNoteResult.Sent, sent.Result);
+            Assert.Equal(1, fake.SendCount);
+            var entry = Assert.Single(log.Entries);
+            Assert.Equal(["홍관리"], entry.Names);
+
+            // 지시자가 받은 쪽지를 열면 보고가 반영된다(보고 대상자 거부 없음).
+            var received = dirStore.IngestChannelPacket(entry.Body, "임보고", null, now.AddMinutes(2));
+            Assert.Equal(ChannelIngestStatus.Applied, received.Status);
+            Assert.Equal(ReportStatus.Submitted, dirStore.GetReport(report.Id)!.Status);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task 보조_매칭도_후보가_둘이면_멈춘다()
+    {
+        var typed = new ContactPerson("sc:x", "홍관리", "주무관", ["총무과"]);
+        var fake = new FakeAutomation(new Dictionary<string, IReadOnlyList<PersonRow>>
+        {
+            ["홍관리"] =
+            [
+                Row("홍관리", "지방행정주사/주무관", "예시시 / 행정국 / 총무과"),
+                Row("홍관리", "지방행정주사보/주무관", "예시구 / 총무과"),
+            ],
+        });
+        var outcome = await GroupNoteDispatcher.RunAsync([typed], "안내", null, true, new FakeLog(), fake,
+            fallbackMatch: ChannelProtocol.LooseRecipientMatch);
+        Assert.Equal(GroupNoteResult.Stopped, outcome.Result);
+        Assert.Contains("2명", outcome.Message);
+        Assert.Equal(0, fake.SendCount);
     }
 
     private static PersonRow Row(string name, string title, string detail) =>
