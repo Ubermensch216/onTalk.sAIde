@@ -12,6 +12,7 @@ namespace OnTalk.Sidecar.App;
 public sealed class PeoplePane : UserControl, IDisposable
 {
     private readonly Action<ContactPreparation> _open;
+    private readonly Action<ContactPreparation>? _openChannel;
     private readonly TextBlock _selection = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _emptyNotice = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
     private readonly StackPanel _rows = new();
@@ -20,6 +21,7 @@ public sealed class PeoplePane : UserControl, IDisposable
     private readonly Border _addSection = new();
     private readonly TextBox _searchBox = new();
     private readonly Button _send = new() { Content = "쪽지", Margin = new Thickness(0, 8, 0, 0) };
+    private readonly Button _sendChannel = new() { Content = "스페셜 채널에 추가", Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
     private readonly HashSet<string> _excluded = [];
     private readonly Dictionary<string, ContactPerson> _manual = [];
     private PeopleSnapshot _snapshot = new(MainMenu.Organization, [], [], [], DateTimeOffset.Now);
@@ -39,9 +41,10 @@ public sealed class PeoplePane : UserControl, IDisposable
         return _presenceAllowed.Contains(NormalizeStatus(person.Status));
     }
 
-    public PeoplePane(Action<ContactPreparation> open)
+    public PeoplePane(Action<ContactPreparation> open, Action<ContactPreparation>? openChannel = null)
     {
         _open = open;
+        _openChannel = openChannel;
         var body = new StackPanel { Margin = new Thickness(12) };
 
         // 1. 선택한 직원 카드 레이어 (배경·테두리·그림자로 명확히 구분)
@@ -160,9 +163,16 @@ public sealed class PeoplePane : UserControl, IDisposable
         _addSection.Child = addPanel;
         body.Children.Add(_addSection);
 
-        // 3. 쪽지 발송 버튼
+        // 3. 쪽지 발송 및 스페셜 채널 참여자 추가 버튼
         _send.Click += (_, _) => Open();
         body.Children.Add(_send);
+        if (_openChannel is not null)
+        {
+            _sendChannel.Visibility = Visibility.Visible;
+            _sendChannel.ToolTip = "선택한 조직도 직원을 스페셜 채널 참여자로 넘깁니다.";
+            _sendChannel.Click += (_, _) => OpenChannel();
+            body.Children.Add(_sendChannel);
+        }
 
         Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Update();
@@ -179,6 +189,14 @@ public sealed class PeoplePane : UserControl, IDisposable
         var chosen = Chosen;
         if (_disposed || !_active || chosen.Count == 0) return;
         _open(new ContactPreparation(chosen, "온톡 조직도 선택 · " + _snapshot.Coverage,
+            chosen.Select(p => p.DirectoryObservedAt ?? _snapshot.ObservedAt).Min()));
+    }
+
+    private void OpenChannel()
+    {
+        var chosen = Chosen;
+        if (_disposed || !_active || chosen.Count == 0 || _openChannel is null) return;
+        _openChannel(new ContactPreparation(chosen, "온톡 조직도 선택 · " + _snapshot.Coverage,
             chosen.Select(p => p.DirectoryObservedAt ?? _snapshot.ObservedAt).Min()));
     }
 
@@ -243,6 +261,7 @@ public sealed class PeoplePane : UserControl, IDisposable
             : $"선택한 직원 {_selected.Count}명 · 쪽지 대상 {chosen.Count}명";
         _emptyNotice.Visibility = _selected.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _send.IsEnabled = chosen.Count > 0;
+        _sendChannel.IsEnabled = chosen.Count > 0;
 
         var candidatesSignature = string.Join("|", _snapshot.People.Select(p => p.SelectionKey));
         if (candidatesSignature != _candidatesSignature)

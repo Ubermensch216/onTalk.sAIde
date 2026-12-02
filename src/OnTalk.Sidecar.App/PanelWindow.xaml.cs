@@ -8,8 +8,10 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using OnTalk.Sidecar.AI;
+using OnTalk.Sidecar.App.Channels;
 using OnTalk.Sidecar.Automation;
 using OnTalk.Sidecar.Core;
+using OnTalk.Sidecar.Core.Channels;
 using OnTalk.Sidecar.Storage;
 
 namespace OnTalk.Sidecar.App;
@@ -63,6 +65,11 @@ public partial class PanelWindow : Window
     private SearchWindow? _searchWindow;
     private NoteHostWindow? _noteWindow;
     private ManageWindow? _manageWindow;
+    private SpecialChannelCoordinator? _channelCoordinator;
+    private SpecialChannelWindow? _channelsWindow;
+    private IReadOnlyList<ContactPerson> _latestOrgPeople = [];
+    private string _orgCacheSignature = "";
+    private readonly Dictionary<string, ChannelIngestResult> _lastChannelIngest = [];
     private string? _onTalkVersion;
     private bool _embedding;
     private WatchSnapshot? _latestSnapshot;
@@ -234,8 +241,16 @@ public partial class PanelWindow : Window
         }
         if (!_saved.ContainsKey(window.Hwnd))
         {
-            _saved[window.Hwnd] = _store!.SaveReceived(note, DateTimeOffset.Now);
-            EmbedPending();
+            var saved = _store!.SaveReceived(note, DateTimeOffset.Now);
+            _saved[window.Hwnd] = saved;
+            if (ChannelCrypto.IsSpecialChannelNote(note.Body) && _channelCoordinator is not null)
+            {
+                _lastChannelIngest[note.Key] = _channelCoordinator.IngestReceivedNote(note, saved.NoteId);
+            }
+            else
+            {
+                EmbedPending();
+            }
         }
     }
 
@@ -286,6 +301,13 @@ public partial class PanelWindow : Window
         _context = null;
         _contextViewKey = null;
         _manageWindow?.Close();
+        _channelsWindow?.Close();
+        _channelsWindow = null;
+        _channelCoordinator = null;
+        _latestOrgPeople = [];
+        _orgCacheSignature = "";
+        _lastChannelIngest.Clear();
+        ChannelsBadge.Visibility = Visibility.Collapsed;
         _store?.Dispose();
         _store = null;
         _lastSeenKey.Clear();
@@ -368,9 +390,12 @@ public partial class PanelWindow : Window
             Dialogs.Show(this, $"저장소를 열지 못했습니다.\n{ex.Message}", "onTalk.sAIde");
             return;
         }
+        _channelCoordinator = new SpecialChannelCoordinator(_store, _settings, () => _latestOrgPeople);
+        _channelCoordinator.DataChanged += _ => Dispatcher.BeginInvoke(UpdateFooter);
         SetStoreButtons(true);
         _watcher.PermitAccount(account);
         EmbedPending();
+        UpdateFooter();
         // 앱이 꺼져 있던 동안 지나간 알림을 모아서 보여 준다.
         Dispatcher.BeginInvoke(CheckReminders, DispatcherPriority.ApplicationIdle);
     }
@@ -379,8 +404,8 @@ public partial class PanelWindow : Window
     {
         foreach (var button in new[]
                  {
-                     TasksButton, SearchButton, ComposeButton, ManageButton,
-                     RailTasksButton, RailSearchButton, RailManageButton,
+                     TasksButton, SearchButton, ComposeButton, ChannelsButton, ManageButton,
+                     RailTasksButton, RailSearchButton, RailChannelsButton, RailManageButton,
                  })
         {
             button.IsEnabled = enabled;
@@ -425,7 +450,11 @@ public partial class PanelWindow : Window
             return;
         }
         var open = _store.GetTasks().Count(t => !t.Done);
-        FooterText.Text = $"쪽지 {_store.CountNotes()} · 할 일 {open}";
+        var channelActions = _channelCoordinator?.GetActionBadgeCount() ?? 0;
+        ChannelsBadge.Visibility = channelActions > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FooterText.Text = channelActions > 0
+            ? $"쪽지 {_store.CountNotes()} · 할 일 {open} · 채널 {channelActions}"
+            : $"쪽지 {_store.CountNotes()} · 할 일 {open}";
     }
 
     private void ShowEmpty(string message)
@@ -499,6 +528,29 @@ public partial class PanelWindow : Window
         NoTaskText.Visibility = tasks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         AttachmentList.ItemsSource = _store.GetAttachments(noteId).Select(a => new AttachmentRow(a)).ToList();
         UpdateFooter();
+
+        if (ChannelCrypto.IsSpecialChannelNote(note.Body))
+        {
+            if (!_lastChannelIngest.TryGetValue(note.Key, out var ingest) && _channelCoordinator is not null)
+            {
+                ingest = _channelCoordinator.IngestReceivedNote(note, noteId);
+                _lastChannelIngest[note.Key] = ingest;
+            }
+            SpecialChannelNoteBanner.Visibility = Visibility.Visible;
+            SpecialChannelNoteText.Text = ingest switch
+            {
+                { Status: ChannelIngestStatus.Applied } => ingest.Summary,
+                { Status: ChannelIngestStatus.DuplicateIgnored } => "이미 스페셜 채널에 반영된 데이터입니다.",
+                { Status: ChannelIngestStatus.StaleRevisionIgnored } => "더 최신 내용이 이미 스페셜 채널에 반영되어 있습니다.",
+                { Status: ChannelIngestStatus.Rejected } => $"스페셜 채널 복호화/검증 실패: {ingest.Error}",
+                _ => "암호화된 스페셜 채널 데이터입니다. 스페셜 채널 창에서 확인하세요.",
+            };
+            AnalysisStatusPanel.Visibility = Visibility.Collapsed;
+            SummarySection.Visibility = CandidateSection.Visibility = UncertainSection.Visibility = Visibility.Collapsed;
+            RetryButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+        SpecialChannelNoteBanner.Visibility = Visibility.Collapsed;
 
         var analysis = _store.GetAnalysis(noteId, _analyzer.Model, OllamaAnalyzer.PromptVersion);
         SummarySection.Visibility = analysis is null ? Visibility.Collapsed : Visibility.Visible;
@@ -765,6 +817,31 @@ public partial class PanelWindow : Window
             }
         };
         ShowWorkWindow(window);
+    }
+
+    private void OnOpenChannels(object sender, RoutedEventArgs e)
+    {
+        if (_channelCoordinator is null)
+        {
+            return;
+        }
+        if (_channelsWindow is null)
+        {
+            _channelsWindow = new SpecialChannelWindow(_channelCoordinator) { Owner = this };
+            _channelsWindow.Closed += (_, _) => _channelsWindow = null;
+            ShowWorkWindow(_channelsWindow);
+        }
+        else
+        {
+            _channelsWindow.ReloadAll();
+        }
+        _channelsWindow.Activate();
+    }
+
+    private void OpenChannelsWithPeople(ContactPreparation preparation)
+    {
+        OnOpenChannels(this, new RoutedEventArgs());
+        _channelsWindow?.AcceptOrganizationPeople(preparation);
     }
 
     private void OnOpenSearch(object sender, RoutedEventArgs e)

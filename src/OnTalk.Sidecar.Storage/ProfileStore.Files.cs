@@ -149,10 +149,13 @@ public sealed partial class ProfileStore
 
     private void DeleteBlobIfUnused(string hash)
     {
-        using var cmd = Command("SELECT COUNT(*) FROM attachment WHERE sha256 = $hash", ("$hash", hash));
+        using var cmd = Command(
+            "SELECT (SELECT COUNT(*) FROM attachment WHERE sha256 = $hash) + (SELECT COUNT(*) FROM sc_attachment WHERE stored_sha256 = $hash)",
+            ("$hash", hash));
         if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
         {
-            File.Delete(BlobPath(hash));
+            var path = BlobPath(hash);
+            if (File.Exists(path)) File.Delete(path);
         }
     }
 

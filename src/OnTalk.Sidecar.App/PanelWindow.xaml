@@ -54,6 +54,8 @@
                     Click="OnOpenSearch" IsEnabled="False" ToolTip="검색" />
             <Button x:Name="RailTasksButton" Content="&#xE73E;" Style="{StaticResource RailButton}"
                     Click="OnOpenTasks" IsEnabled="False" ToolTip="할 일 목록" />
+            <Button x:Name="RailChannelsButton" Content="&#xE902;" Style="{StaticResource RailButton}"
+                    Click="OnOpenChannels" IsEnabled="False" ToolTip="스페셜 채널" />
             <Button x:Name="RailManageButton" Content="&#xE713;" Style="{StaticResource RailButton}"
                     Click="OnOpenManage" IsEnabled="False" ToolTip="관리" />
         </StackPanel>
@@ -77,6 +79,13 @@
                             Click="OnOpenSearch" IsEnabled="False" ToolTip="검색" />
                     <Button x:Name="TasksButton" Content="&#xE73E;" Style="{StaticResource OnNavyIconButton}"
                             Click="OnOpenTasks" IsEnabled="False" ToolTip="할 일 목록" />
+                    <Grid>
+                        <Button x:Name="ChannelsButton" Content="&#xE902;" Style="{StaticResource OnNavyIconButton}"
+                                Click="OnOpenChannels" IsEnabled="False" ToolTip="스페셜 채널" />
+                        <Ellipse x:Name="ChannelsBadge" Width="7" Height="7" Fill="{StaticResource WarnDot}"
+                                 HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,5,5,0"
+                                 IsHitTestVisible="False" Visibility="Collapsed" />
+                    </Grid>
                     <Button x:Name="ManageButton" Content="&#xE713;" Style="{StaticResource OnNavyIconButton}"
                             Click="OnOpenManage" IsEnabled="False" ToolTip="관리" />
                     <Rectangle Width="1" Height="16" Fill="{StaticResource OnNavyPressed}" Margin="4,0" />
@@ -205,6 +214,18 @@
                     <TabItem Header="정리">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" Foreground="{StaticResource TextStrong}" FontWeight="Normal">
                             <StackPanel Margin="12,0,12,12">
+                                <Border x:Name="SpecialChannelNoteBanner" Style="{StaticResource Card}" Visibility="Collapsed"
+                                        Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}">
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource SectionTitle}" Foreground="{StaticResource AccentText}">
+                                            <Run Style="{StaticResource SectionIcon}" Text="&#xE902;" /><Run Text="  스페셜 채널 전용 데이터" />
+                                        </TextBlock>
+                                        <TextBlock x:Name="SpecialChannelNoteText" Style="{StaticResource Body}" Margin="0,0,0,10" />
+                                        <Button Content="스페셜 채널에서 열기" Style="{StaticResource PrimaryButton}"
+                                                HorizontalAlignment="Left" Click="OnOpenChannels" />
+                                    </StackPanel>
+                                </Border>
+
                                 <Border x:Name="AnalysisStatusPanel" Style="{StaticResource Card}">
                                     <StackPanel>
                                         <DockPanel>

@@ -138,10 +138,23 @@ public partial class PanelWindow
             if (_peoplePane is null || _peoplePaneKey != key)
             {
                 _peoplePane?.Dispose();
-                _peoplePane = new PeoplePane(preparation => OpenCompose(null, preparation: preparation));
+                _peoplePane = new PeoplePane(
+                    preparation => OpenCompose(null, preparation: preparation),
+                    preparation => OpenChannelsWithPeople(preparation));
                 _peoplePaneKey = key;
             }
-            _peoplePane.Refresh(current.People ?? new PeopleSnapshot(context.Menu, [], [], [], DateTimeOffset.Now));
+            var peopleSnapshot = current.People ?? new PeopleSnapshot(context.Menu, [], [], [], DateTimeOffset.Now);
+            if (peopleSnapshot.People.Count > 0)
+            {
+                _latestOrgPeople = peopleSnapshot.People;
+                var sig = string.Join("|", peopleSnapshot.People.Select(p => p.DisplayIdentity));
+                if (sig != _orgCacheSignature)
+                {
+                    _orgCacheSignature = sig;
+                    _store.MergeOrgCache(peopleSnapshot.People, peopleSnapshot.ObservedAt);
+                }
+            }
+            _peoplePane.Refresh(peopleSnapshot);
             _peoplePane.SetActive(true);
             PeopleHost.Content = _peoplePane;
             EmptyState.Visibility = NoteView.Visibility = ComposeHost.Visibility = ContextView.Visibility = Visibility.Collapsed;

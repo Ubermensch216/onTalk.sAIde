@@ -100,6 +100,38 @@
 
                 <Border Style="{StaticResource Card}" Padding="18">
                     <StackPanel>
+                        <TextBlock Text="스페셜 채널 권한" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Style="{StaticResource Small}" Margin="0,0,0,10"
+                                   Text="1차 운영은 지정된 관리자만 채널을 개설할 수 있습니다. 개설자는 자동으로 관리자가 되며 별도 관리자를 3명까지 추가할 수 있습니다. 추후 전체 사용자 개설로 전환할 수 있습니다." />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="96" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition />
+                                <RowDefinition />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="채널 개설 정책" VerticalAlignment="Center" />
+                            <ComboBox x:Name="ChannelPolicyBox" Grid.Column="1">
+                                <ComboBoxItem Content="관리자만 개설 (1차 기본)" Tag="AdminOnly" />
+                                <ComboBoxItem Content="전체 사용자 개설 허용" Tag="AllUsers" />
+                            </ComboBox>
+                            <TextBlock Grid.Row="1" Text="개설 관리자 ID" VerticalAlignment="Center" Margin="0,8,0,0" />
+                            <TextBox x:Name="ChannelAdminsBox" Grid.Row="1" Grid.Column="1" Margin="0,8,0,0"
+                                     Tag="쉼표(,)로 구분한 온톡 계정 ID" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <Button Content="현재 계정 관리자 등록" Click="OnAddCurrentChannelAdmin" />
+                            <Button Content="권한 설정 저장" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"
+                                    Click="OnSaveChannelPolicy" />
+                        </StackPanel>
+                        <TextBlock x:Name="ChannelPolicyStatus" Style="{StaticResource StatusLine}" Margin="0,8,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}" Padding="18">
+                    <StackPanel>
                         <TextBlock Text="발송 기록" Style="{StaticResource SectionTitle}" />
                         <TextBlock Style="{StaticResource Small}" Margin="0,0,0,8"
                                    Text="이 프로그램의 '전송…'으로 누른 것만 남습니다. 온톡에서 직접 보낸 쪽지는 없습니다." />

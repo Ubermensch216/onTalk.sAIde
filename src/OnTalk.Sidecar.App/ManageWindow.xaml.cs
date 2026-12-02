@@ -1,10 +1,12 @@
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using OnTalk.Sidecar.AI;
 using OnTalk.Sidecar.Core;
+using OnTalk.Sidecar.Core.Channels;
 using OnTalk.Sidecar.Storage;
 
 namespace OnTalk.Sidecar.App;
@@ -62,6 +64,8 @@ public partial class ManageWindow : Window
         var records = store.GetDispatches().Select(r => new DispatchRow(r)).ToList();
         DispatchList.ItemsSource = records;
         NoDispatchText.Visibility = records.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ChannelPolicyBox.SelectedIndex = settings.CreationPolicy == ChannelCreationPolicy.AllUsers ? 1 : 0;
+        ChannelAdminsBox.Text = string.Join(", ", settings.ChannelAdminIds);
     }
 
     private bool _capturing;
@@ -274,6 +278,47 @@ public partial class ManageWindow : Window
         {
             // 패널이 저장소를 닫으면서 이 창도 닫는다.
             _restore(dialog.FileName, PasswordBox.Password);
+        }
+    }
+
+    private void OnAddCurrentChannelAdmin(object sender, RoutedEventArgs e)
+    {
+        var list = ChannelAdminsBox.Text
+            .Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (!list.Contains(_store.LoginId, StringComparer.OrdinalIgnoreCase))
+        {
+            list.Add(_store.LoginId);
+        }
+        ChannelAdminsBox.Text = string.Join(", ", list);
+        ChannelPolicyStatus.Text = $"현재 계정({_store.LoginId})을 목록에 넣었습니다. ‘권한 설정 저장’을 눌러 반영하세요.";
+        ChannelPolicyStatus.Foreground = UiBrushes.AccentText;
+    }
+
+    private void OnSaveChannelPolicy(object sender, RoutedEventArgs e)
+    {
+        var policy = (ChannelPolicyBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() == nameof(ChannelCreationPolicy.AllUsers)
+            ? ChannelCreationPolicy.AllUsers
+            : ChannelCreationPolicy.AdminOnly;
+        var admins = ChannelAdminsBox.Text
+            .Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        _settings.CreationPolicy = policy;
+        _settings.ChannelAdminIds = admins;
+        try
+        {
+            _settings.Save();
+            ChannelPolicyStatus.Text = policy == ChannelCreationPolicy.AllUsers
+                ? "저장했습니다. 이제 모든 사용자가 스페셜 채널을 개설할 수 있습니다."
+                : $"저장했습니다. 개설 허용 관리자 {admins.Count}명(개설자는 별도 관리자 최대 3명 추가 지정 가능).";
+            ChannelPolicyStatus.Foreground = UiBrushes.AccentText;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ChannelPolicyStatus.Text = $"설정을 저장하지 못했습니다: {ex.Message}";
+            ChannelPolicyStatus.Foreground = UiBrushes.Danger;
         }
     }
 

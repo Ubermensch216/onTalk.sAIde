@@ -14,7 +14,7 @@ public sealed record StoredDraft(string Slot, string Body, DateTimeOffset Update
 /// </summary>
 public sealed partial class ProfileStore : IDisposable
 {
-    private const int SchemaVersion = 11;
+    private const int SchemaVersion = 12;
     private readonly SqliteConnection _db;
 
     public string LoginId { get; }
@@ -302,6 +302,124 @@ public sealed partial class ProfileStore : IDisposable
                 BEGIN;
                 CREATE TABLE IF NOT EXISTS home_conversation (id INTEGER PRIMARY KEY CHECK(id=1), list_json TEXT NOT NULL, observed_at TEXT NOT NULL);
                 PRAGMA user_version = 11;
+                COMMIT;
+                """);
+        }
+        if (version < 12)
+        {
+            Execute(db, """
+                BEGIN;
+                CREATE TABLE IF NOT EXISTS sc_profile (
+                    id         INTEGER PRIMARY KEY CHECK(id = 1),
+                    name       TEXT NOT NULL,
+                    title      TEXT NOT NULL,
+                    org_json   TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sc_channel (
+                    id               TEXT PRIMARY KEY,
+                    short_id         TEXT NOT NULL,
+                    name             TEXT NOT NULL,
+                    description      TEXT NOT NULL,
+                    status           TEXT NOT NULL,
+                    revision         INTEGER NOT NULL,
+                    key_version      INTEGER NOT NULL,
+                    key_bytes        BLOB NOT NULL,
+                    creator_login_id TEXT NOT NULL,
+                    creator_identity TEXT NOT NULL,
+                    creator_name     TEXT NOT NULL,
+                    created_at       TEXT NOT NULL,
+                    updated_at       TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS sc_channel_short ON sc_channel(short_id);
+                CREATE TABLE IF NOT EXISTS sc_channel_key (
+                    channel_id  TEXT NOT NULL REFERENCES sc_channel(id) ON DELETE CASCADE,
+                    key_version INTEGER NOT NULL,
+                    key_bytes   BLOB NOT NULL,
+                    PRIMARY KEY (channel_id, key_version)
+                );
+                CREATE TABLE IF NOT EXISTS sc_member (
+                    channel_id       TEXT NOT NULL REFERENCES sc_channel(id) ON DELETE CASCADE,
+                    display_identity TEXT NOT NULL,
+                    login_id         TEXT NOT NULL,
+                    name             TEXT NOT NULL,
+                    title            TEXT NOT NULL,
+                    org_json         TEXT NOT NULL,
+                    role_flags       INTEGER NOT NULL,
+                    is_creator       INTEGER NOT NULL,
+                    active           INTEGER NOT NULL,
+                    PRIMARY KEY (channel_id, display_identity)
+                );
+                CREATE TABLE IF NOT EXISTS sc_directive (
+                    id                TEXT PRIMARY KEY,
+                    channel_id        TEXT NOT NULL REFERENCES sc_channel(id) ON DELETE CASCADE,
+                    director_identity TEXT NOT NULL,
+                    director_login_id TEXT NOT NULL,
+                    director_name     TEXT NOT NULL,
+                    title             TEXT NOT NULL,
+                    content           TEXT NOT NULL,
+                    priority          TEXT NOT NULL,
+                    due_at            TEXT,
+                    status            TEXT NOT NULL,
+                    sync_state        TEXT NOT NULL,
+                    revision          INTEGER NOT NULL,
+                    targets_json      TEXT NOT NULL,
+                    attachments_json  TEXT NOT NULL,
+                    created_at        TEXT NOT NULL,
+                    updated_at        TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS sc_directive_channel ON sc_directive(channel_id);
+                CREATE TABLE IF NOT EXISTS sc_report (
+                    id                TEXT PRIMARY KEY,
+                    directive_id      TEXT NOT NULL REFERENCES sc_directive(id) ON DELETE CASCADE,
+                    channel_id        TEXT NOT NULL REFERENCES sc_channel(id) ON DELETE CASCADE,
+                    reporter_identity TEXT NOT NULL,
+                    reporter_login_id TEXT NOT NULL,
+                    reporter_name     TEXT NOT NULL,
+                    reporter_title    TEXT NOT NULL,
+                    reporter_org      TEXT NOT NULL,
+                    status            TEXT NOT NULL,
+                    result_text       TEXT NOT NULL,
+                    review_comment    TEXT NOT NULL,
+                    sync_state        TEXT NOT NULL,
+                    revision          INTEGER NOT NULL,
+                    attachments_json  TEXT NOT NULL,
+                    read_at           TEXT,
+                    submitted_at      TEXT,
+                    reviewed_at       TEXT,
+                    updated_at        TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS sc_report_channel ON sc_report(channel_id);
+                CREATE INDEX IF NOT EXISTS sc_report_directive ON sc_report(directive_id);
+                CREATE TABLE IF NOT EXISTS sc_attachment (
+                    id                 INTEGER PRIMARY KEY,
+                    owner_type         TEXT NOT NULL,
+                    owner_id           TEXT NOT NULL,
+                    channel_id         TEXT NOT NULL REFERENCES sc_channel(id) ON DELETE CASCADE,
+                    file_name          TEXT NOT NULL,
+                    expected_size      INTEGER NOT NULL,
+                    expected_sha256    TEXT NOT NULL,
+                    stored_sha256      TEXT,
+                    note_attachment_id INTEGER REFERENCES attachment(id) ON DELETE SET NULL,
+                    stored             INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE (owner_type, owner_id, file_name)
+                );
+                CREATE TABLE IF NOT EXISTS sc_packet_log (
+                    msg_id       TEXT PRIMARY KEY,
+                    channel_id   TEXT NOT NULL,
+                    msg_type     TEXT NOT NULL,
+                    direction    TEXT NOT NULL,
+                    note_id      INTEGER REFERENCES note(id) ON DELETE SET NULL,
+                    processed_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sc_org_cache (
+                    display_identity TEXT PRIMARY KEY,
+                    name             TEXT NOT NULL,
+                    title            TEXT NOT NULL,
+                    org_json         TEXT NOT NULL,
+                    observed_at      TEXT NOT NULL
+                );
+                PRAGMA user_version = 12;
                 COMMIT;
                 """);
         }
