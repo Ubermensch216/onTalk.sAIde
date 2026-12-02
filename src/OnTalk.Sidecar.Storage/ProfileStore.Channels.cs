@@ -24,6 +24,12 @@ public sealed record ChannelIngestResult(
     string Summary,
     string Error = "");
 
+public sealed record ChannelRescanSummary(
+    int FoundNotes,
+    int AppliedCount,
+    int RejectedCount,
+    IReadOnlyList<string> Errors);
+
 public sealed partial class ProfileStore
 {
     public ChannelUserProfile GetChannelUserProfile()
@@ -940,6 +946,56 @@ public sealed partial class ProfileStore
             ("$nid", sourceNoteId), ("$at", at.ToString("O")));
         cmd.Transaction = tx;
         cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// 로컬 보관함(note 테이블)에 이미 저장된 모든 스페셜 채널 쪽지([SC1:])를
+    /// 의존 순서(CH_SYNC → DIR_UPSERT → RPT_SUBMIT → RPT_REVIEW)대로 재스캔해 복호화·반영한다.
+    /// 구버전에서 열어둔 쪽지나, 지시 쪽지를 초대 쪽지보다 먼저 열어둔 역순 상황을 자동 복구한다.
+    /// </summary>
+    public ChannelRescanSummary RescanStoredNotesForChannels(DateTimeOffset at, string? orgPassphrase = null)
+    {
+        var candidates = new List<(long NoteId, string SenderName, string Body, int Order)>();
+        using (var cmd = Command("SELECT id, sender_name, body FROM note WHERE body LIKE '%[SC1:%' ORDER BY id ASC"))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                var id = r.GetInt64(0);
+                var sender = r.GetString(1);
+                var body = r.GetString(2);
+                var order = ChannelCrypto.TryParseHeader(body, out var hdr) && hdr is not null
+                    ? hdr.PacketType switch
+                    {
+                        ChannelPacketType.ChannelSync => 0,
+                        ChannelPacketType.DirectiveUpsert => 1,
+                        ChannelPacketType.ReportSubmit => 2,
+                        ChannelPacketType.ReportReview => 3,
+                        _ => 4,
+                    }
+                    : 5;
+                candidates.Add((id, sender, body, order));
+            }
+        }
+
+        var applied = 0;
+        var rejected = 0;
+        var errors = new List<string>();
+        foreach (var item in candidates.OrderBy(c => c.Order).ThenBy(c => c.NoteId))
+        {
+            var res = IngestChannelPacket(item.Body, item.SenderName, item.NoteId, at, orgPassphrase);
+            if (res.Status == ChannelIngestStatus.Applied)
+            {
+                applied++;
+            }
+            else if (res.Status == ChannelIngestStatus.Rejected)
+            {
+                rejected++;
+                if (!string.IsNullOrWhiteSpace(res.Error) && !errors.Contains(res.Error))
+                    errors.Add(res.Error);
+            }
+        }
+        return new ChannelRescanSummary(candidates.Count, applied, rejected, errors);
     }
 
     /// <summary>내게 처리·확인이 필요한 스페셜 채널 항목 수(보고자: 미확인/보완요청 지시, 지시자: 미검토 보고).</summary>

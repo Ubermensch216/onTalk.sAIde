@@ -66,7 +66,12 @@ public static partial class ChannelCrypto
     {
         header = null;
         if (!IsSpecialChannelNote(body)) return false;
-        var match = PacketRegex().Match(body!);
+        // 온톡/Chromium 렌더링 중 삽입될 수 있는 보이지 않는 공백 문자 제거
+        var cleaned = body!
+            .Replace("\u200B", "", StringComparison.Ordinal)
+            .Replace("\uFEFF", "", StringComparison.Ordinal)
+            .Replace("\u00A0", " ", StringComparison.Ordinal);
+        var match = PacketRegex().Match(cleaned);
         if (!match.Success) return false;
         if (!ChannelRoleLabels.TryParsePacketType(match.Groups[2].Value, out var type)) return false;
         if (!int.TryParse(match.Groups[3].Value, out var part) ||
@@ -214,9 +219,21 @@ public static partial class ChannelCrypto
         tag.CopyTo(raw.AsSpan(4 + NonceLength, TagLength));
         ciphertext.CopyTo(raw.AsSpan(HeaderBytesLength));
 
-        var b64 = EncodeBase64Url(raw);
+        var b64 = WrapLines(EncodeBase64Url(raw), 76);
         var body = $"{NoticeLine}\n[SC1:{shortId}:{typeCode}:1/1]\n{b64}\n{EndMarker}";
         return (body, NoteBytes.Count(body));
+    }
+
+    private static string WrapLines(string text, int width)
+    {
+        if (text.Length <= width) return text;
+        var sb = new StringBuilder(text.Length + (text.Length / width));
+        for (var i = 0; i < text.Length; i += width)
+        {
+            if (i > 0) sb.Append('\n');
+            sb.Append(text, i, Math.Min(width, text.Length - i));
+        }
+        return sb.ToString();
     }
 
     private static byte[] DeriveEnvelopeKey(string shortId, string? orgPassphrase)

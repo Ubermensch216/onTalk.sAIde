@@ -33,6 +33,8 @@ public sealed class SpecialChannelWindow : Window
     private readonly StackPanel _roleBadges = new() { Orientation = Orientation.Horizontal };
     private readonly TabControl _roleTabs = new();
     private readonly TextBlock _emptyMainText = new();
+    private readonly ScrollViewer _selfLinkViewer = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed };
+    private readonly StackPanel _selfLinkPanel = new() { Margin = new Thickness(8) };
     private readonly ProgressBar _progressBar = new() { Height = 3, Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed };
     private readonly TextBlock _statusText = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Button _cancelDispatchBtn = new() { Content = "전송 중단", Visibility = Visibility.Collapsed };
@@ -63,7 +65,7 @@ public sealed class SpecialChannelWindow : Window
 
         Loaded += (_, _) =>
         {
-            ReloadAll();
+            RunRescanAndReload(showIfEmpty: false);
             EnsureProfileHint();
         };
     }
@@ -85,8 +87,24 @@ public sealed class SpecialChannelWindow : Window
         _profileBtn.Click += (_, _) => OpenProfileSetup();
         rightBtns.Children.Add(_profileBtn);
 
-        var refreshBtn = new Button { Content = "새로고침", Style = (Style)FindResource("SmallButton"), Margin = new Thickness(8, 0, 0, 0) };
-        refreshBtn.Click += (_, _) => ReloadAll();
+        var pasteBtn = new Button
+        {
+            Content = "암호문 붙여넣기",
+            Style = (Style)FindResource("SmallButton"),
+            Margin = new Thickness(8, 0, 0, 0),
+            ToolTip = "온톡 쪽지에서 복사한 [SC1:...] 암호문을 직접 붙여넣어 복호화합니다.",
+        };
+        pasteBtn.Click += (_, _) => OnPastePacket();
+        rightBtns.Children.Add(pasteBtn);
+
+        var refreshBtn = new Button
+        {
+            Content = "쪽지 다시 읽기",
+            Style = (Style)FindResource("SmallButton"),
+            Margin = new Thickness(8, 0, 0, 0),
+            ToolTip = "보관된 온톡 쪽지에서 스페셜 채널 데이터를 다시 스캔하고 화면을 새로고침합니다.",
+        };
+        refreshBtn.Click += (_, _) => RunRescanAndReload(showIfEmpty: true);
         rightBtns.Children.Add(refreshBtn);
 
         _newChannelBtn.Content = "+ 새 채널 개설";
@@ -209,6 +227,9 @@ public sealed class SpecialChannelWindow : Window
         _emptyMainText.TextAlignment = TextAlignment.Center;
         _emptyMainText.Foreground = (Brush)FindResource("Muted");
         contentGrid.Children.Add(_emptyMainText);
+
+        _selfLinkViewer.Content = _selfLinkPanel;
+        contentGrid.Children.Add(_selfLinkViewer);
 
         mainDock.Children.Add(contentGrid);
         Grid.SetColumn(mainDock, 1);
@@ -408,12 +429,18 @@ public sealed class SpecialChannelWindow : Window
         _roleTabs.Items.Clear();
 
         var ch = _selectedChannelId is not null ? _coordinator.Store.GetChannel(_selectedChannelId) : null;
+        _selfLinkViewer.Visibility = Visibility.Collapsed;
+        _selfLinkPanel.Children.Clear();
         if (ch is null)
         {
             _channelTitle.Text = "선택된 스페셜 채널 없음";
             _channelSub.Text = "관리자는 [+ 새 채널 개설]로 채널을 만들고, 참여자는 온톡에서 초대 쪽지를 열면 자동으로 표시됩니다.";
             _roleTabs.Visibility = Visibility.Collapsed;
-            _emptyMainText.Text = "표시할 스페셜 채널이 없습니다.\n\n• 관리자: 우측 상단 [+ 새 채널 개설]에서 온톡 조직도로 참여자와 권한을 지정하세요.\n• 지시자·보고자: 온톡에서 받은 스페셜 채널 쪽지를 열면 자동 복호화되어 여기에 나타납니다.";
+            _emptyMainText.Text =
+                "표시할 스페셜 채널이 없습니다.\n\n" +
+                "• 관리자: 우측 상단 [+ 새 채널 개설]에서 온톡 조직도로 참여자와 권한을 지정하세요.\n" +
+                "• 지시자·보고자: 온톡 받은 쪽지함에서 [스페셜채널 전용 데이터] 쪽지를 클릭해 열거나,\n" +
+                "  위 [쪽지 다시 읽기] / [암호문 붙여넣기] 버튼을 눌러 복호화하세요.";
             _emptyMainText.Visibility = Visibility.Visible;
             return;
         }
@@ -426,10 +453,42 @@ public sealed class SpecialChannelWindow : Window
         if (myMember is null)
         {
             _roleTabs.Visibility = Visibility.Collapsed;
-            _emptyMainText.Text =
-                "이 채널의 참여자 목록에서 현재 계정을 찾지 못했습니다.\n\n" +
-                "오른쪽 위 [내 프로필 설정]에서 온톡 조직도와 동일한 이름·직급·소속을 입력하면 역할이 자동으로 연결됩니다.";
-            _emptyMainText.Visibility = Visibility.Visible;
+            _emptyMainText.Visibility = Visibility.Collapsed;
+            _selfLinkViewer.Visibility = Visibility.Visible;
+
+            var card = new Border { Style = (Style)FindResource("Card"), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 16, 0, 0) };
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock { Text = "이 채널에서 본인 이름을 선택해 연결하세요", Style = (Style)FindResource("SectionTitle") });
+            stack.Children.Add(new TextBlock
+            {
+                Text = "채널 데이터가 정상적으로 수신되었습니다. 아래 참여자 목록에서 본인을 한 번 클릭하면 내 프로필이 자동 연결되고 역할 화면(보고자·지시자·관리자)이 즉시 열립니다.",
+                Style = (Style)FindResource("Small"),
+                Margin = new Thickness(0, 0, 0, 12),
+            });
+
+            foreach (var member in ch.ActiveMembers)
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+                var pickBtn = new Button { Content = "본인 연결", Style = (Style)FindResource("PrimaryButton") };
+                var captured = member;
+                pickBtn.Click += (_, _) =>
+                {
+                    _coordinator.SaveCurrentUserProfile(captured.Name, captured.Title, captured.Organization);
+                    SetStatus($"본인 프로필을 ‘{captured.Name} ({captured.RoleLabel})’에 연결했습니다.", true);
+                    ReloadAll();
+                };
+                DockPanel.SetDock(pickBtn, Dock.Right);
+                row.Children.Add(pickBtn);
+                row.Children.Add(new TextBlock
+                {
+                    Text = $"{member.Name}{(string.IsNullOrWhiteSpace(member.Title) ? "" : " · " + member.Title)}  [{member.RoleLabel}]" +
+                           (member.OrgLabel.Length > 0 ? $"\n{member.OrgLabel}" : ""),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                stack.Children.Add(row);
+            }
+            card.Child = stack;
+            _selfLinkPanel.Children.Add(card);
             return;
         }
 
@@ -503,6 +562,104 @@ public sealed class SpecialChannelWindow : Window
             _dispatchCts = null;
             _progressBar.Visibility = Visibility.Collapsed;
             _cancelDispatchBtn.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void RunRescanAndReload(bool showIfEmpty)
+    {
+        var summary = _coordinator.RescanStoredNotes();
+        ReloadAll();
+        if (summary.AppliedCount > 0)
+        {
+            SetStatus($"보관 쪽지에서 스페셜 채널 데이터 {summary.AppliedCount}건을 자동 복호화해 반영했습니다.", true);
+        }
+        else if (summary.RejectedCount > 0)
+        {
+            SetStatus($"스페셜 채널 쪽지 {summary.RejectedCount}건 복호화/검증 실패: {string.Join(" / ", summary.Errors)}", false);
+        }
+        else if (showIfEmpty)
+        {
+            SetStatus(summary.FoundNotes == 0
+                ? "보관된 스페셜 채널 쪽지가 없습니다. 온톡에서 받은 쪽지를 한 번 열거나 [암호문 붙여넣기]를 사용하세요."
+                : $"보관된 스페셜 채널 쪽지 {summary.FoundNotes}건이 모두 최신 상태로 반영되어 있습니다.", true);
+        }
+    }
+
+    private void OnPastePacket()
+    {
+        var initial = Clipboard.ContainsText() ? Clipboard.GetText() : "";
+        if (ChannelCrypto.IsSpecialChannelNote(initial))
+        {
+            var res = _coordinator.IngestManualPacket(initial);
+            HandleManualIngestResult(res);
+            return;
+        }
+
+        var dlg = new Window
+        {
+            Title = "스페셜 채널 암호문 붙여넣기",
+            Width = 520,
+            Height = 320,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            Style = (Style)FindResource("AppWindow"),
+        };
+        var dock = new DockPanel { Margin = new Thickness(16) };
+        var top = new TextBlock
+        {
+            Text = "온톡에서 받은 [스페셜채널 전용 데이터] 쪽지 본문 전체를 복사해 아래에 붙여넣으세요.",
+            Style = (Style)FindResource("Small"),
+            Margin = new Thickness(0, 0, 0, 8),
+        };
+        DockPanel.SetDock(top, Dock.Top);
+        dock.Children.Add(top);
+
+        var box = new TextBox
+        {
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Text = initial,
+        };
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+        var cancel = new Button { Content = "취소", MinWidth = 76, IsCancel = true };
+        var ok = new Button { Content = "복호화 및 반영", Style = (Style)FindResource("PrimaryButton"), Margin = new Thickness(8, 0, 0, 0), IsDefault = true };
+        ok.Click += (_, _) => dlg.DialogResult = true;
+        btnRow.Children.Add(cancel);
+        btnRow.Children.Add(ok);
+        DockPanel.SetDock(btnRow, Dock.Bottom);
+        dock.Children.Add(btnRow);
+        dock.Children.Add(box);
+        dlg.Content = dock;
+
+        if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(box.Text))
+        {
+            HandleManualIngestResult(_coordinator.IngestManualPacket(box.Text));
+        }
+    }
+
+    private void HandleManualIngestResult(ChannelIngestResult res)
+    {
+        ReloadAll();
+        switch (res.Status)
+        {
+            case ChannelIngestStatus.Applied:
+                if (!string.IsNullOrWhiteSpace(res.ChannelId)) _selectedChannelId = res.ChannelId;
+                ReloadAll();
+                SetStatus(res.Summary, true);
+                break;
+            case ChannelIngestStatus.DuplicateIgnored:
+                SetStatus("이미 반영된 스페셜 채널 데이터입니다.", true);
+                break;
+            case ChannelIngestStatus.StaleRevisionIgnored:
+                SetStatus("더 최신 데이터가 이미 반영되어 있습니다.", true);
+                break;
+            case ChannelIngestStatus.NotSpecialChannel:
+                SetStatus("스페셜 채널 암호문([SC1:...]) 형식이 아닙니다. 쪽지 본문 전체를 복사해 주세요.", false);
+                break;
+            default:
+                SetStatus($"복호화 실패: {res.Error}", false);
+                break;
         }
     }
 

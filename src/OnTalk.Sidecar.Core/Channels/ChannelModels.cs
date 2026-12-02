@@ -236,10 +236,22 @@ public sealed record ChannelMember(
         {
             return true;
         }
-        return !string.IsNullOrWhiteSpace(user.Name) &&
-               string.Equals(Name.Trim(), user.Name.Trim(), StringComparison.Ordinal) &&
-               string.Equals(Title.Trim(), user.Title.Trim(), StringComparison.Ordinal) &&
-               Organization.SequenceEqual(user.Organization, StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(user.Name)) return false;
+        if (!string.Equals(Name.Trim(), user.Name.Trim(), StringComparison.Ordinal)) return false;
+
+        // 온톡 조직도는 '상위기관 · 국 · 과'와 '지방행정주사/주무관' 형태인데, 사용자가 '주무관', '과'처럼 짧게 입력해도
+        // 직급/소속이 부분 일치하면 같은 사람으로 매칭한다.
+        var titleOk = string.IsNullOrWhiteSpace(user.Title) ||
+                      string.IsNullOrWhiteSpace(Title) ||
+                      Title.Contains(user.Title.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                      user.Title.Contains(Title.Trim(), StringComparison.OrdinalIgnoreCase);
+        var orgOk = user.Organization.Count == 0 ||
+                    Organization.Count == 0 ||
+                    Organization.SequenceEqual(user.Organization, StringComparer.Ordinal) ||
+                    user.Organization.Any(uo => Organization.Any(o =>
+                        o.Contains(uo.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                        uo.Contains(o.Trim(), StringComparison.OrdinalIgnoreCase)));
+        return titleOk && orgOk;
     }
 
     public bool MatchesIdentity(string identityOrLogin) =>
@@ -264,8 +276,29 @@ public sealed record SpecialChannel(
 {
     public string ShortId => ChannelIdentityHelper.ShortChannelId(Id);
 
-    public ChannelMember? FindMember(ChannelUserProfile user) =>
-        Members.FirstOrDefault(m => m.Active && m.Matches(user));
+    public ChannelMember? FindMember(ChannelUserProfile user)
+    {
+        var active = Members.Where(m => m.Active).ToList();
+        // 1순위: 로그인 ID 또는 DisplayIdentity 정확 일치
+        var exact = active.FirstOrDefault(m =>
+            (!string.IsNullOrWhiteSpace(m.LoginId) && !string.IsNullOrWhiteSpace(user.LoginId) &&
+             string.Equals(m.LoginId, user.LoginId, StringComparison.OrdinalIgnoreCase)) ||
+            (!string.IsNullOrWhiteSpace(m.DisplayIdentity) && !string.IsNullOrWhiteSpace(user.DisplayIdentity) &&
+             string.Equals(m.DisplayIdentity, user.DisplayIdentity, StringComparison.OrdinalIgnoreCase)));
+        if (exact is not null) return exact;
+
+        // 2순위: 이름·직급·소속 유연 일치 (동명이인이 겹치지 않을 때만)
+        var flexible = active.Where(m => m.Matches(user)).ToList();
+        if (flexible.Count == 1) return flexible[0];
+
+        // 3순위: 채널 내 유일한 이름 일치
+        if (!string.IsNullOrWhiteSpace(user.Name))
+        {
+            var byName = active.Where(m => string.Equals(m.Name.Trim(), user.Name.Trim(), StringComparison.Ordinal)).ToList();
+            if (byName.Count == 1) return byName[0];
+        }
+        return null;
+    }
 
     public ChannelMember? FindMemberByIdentity(string identity) =>
         Members.FirstOrDefault(m => m.Active && m.MatchesIdentity(identity));

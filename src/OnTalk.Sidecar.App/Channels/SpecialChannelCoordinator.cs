@@ -71,15 +71,48 @@ public sealed class SpecialChannelCoordinator
 
     public ChannelIngestResult IngestReceivedNote(ReceivedNote note, long? noteId)
     {
+        var passphrase = string.IsNullOrWhiteSpace(_settings.ChannelOrgPassphrase) ? null : _settings.ChannelOrgPassphrase;
         var result = _store.IngestChannelPacket(
             note.Body,
             note.SenderName,
             noteId,
             DateTimeOffset.Now,
-            string.IsNullOrWhiteSpace(_settings.ChannelOrgPassphrase) ? null : _settings.ChannelOrgPassphrase);
+            passphrase);
 
         if (result.Status == ChannelIngestStatus.Applied)
         {
+            // CH_SYNC나 DIR_UPSERT가 뒤늦게 도착했을 때 앞서 역순으로 열어 실패했던 패킷을 즉시 연쇄 복구한다.
+            if (result.PacketType is ChannelPacketType.ChannelSync or ChannelPacketType.DirectiveUpsert)
+            {
+                _store.RescanStoredNotesForChannels(DateTimeOffset.Now, passphrase);
+            }
+            DataChanged?.Invoke(result);
+        }
+        return result;
+    }
+
+    public ChannelRescanSummary RescanStoredNotes()
+    {
+        var passphrase = string.IsNullOrWhiteSpace(_settings.ChannelOrgPassphrase) ? null : _settings.ChannelOrgPassphrase;
+        var summary = _store.RescanStoredNotesForChannels(DateTimeOffset.Now, passphrase);
+        if (summary.AppliedCount > 0)
+        {
+            DataChanged?.Invoke(null);
+        }
+        return summary;
+    }
+
+    /// <summary>온톡 쪽지에서 복사한 암호화 텍스트([SC1:...])를 직접 붙여넣어 복호화·반영한다.</summary>
+    public ChannelIngestResult IngestManualPacket(string rawText)
+    {
+        var passphrase = string.IsNullOrWhiteSpace(_settings.ChannelOrgPassphrase) ? null : _settings.ChannelOrgPassphrase;
+        var result = _store.IngestChannelPacket(rawText, observedSenderName: null, sourceNoteId: null, DateTimeOffset.Now, passphrase);
+        if (result.Status == ChannelIngestStatus.Applied)
+        {
+            if (result.PacketType is ChannelPacketType.ChannelSync or ChannelPacketType.DirectiveUpsert)
+            {
+                _store.RescanStoredNotesForChannels(DateTimeOffset.Now, passphrase);
+            }
             DataChanged?.Invoke(result);
         }
         return result;

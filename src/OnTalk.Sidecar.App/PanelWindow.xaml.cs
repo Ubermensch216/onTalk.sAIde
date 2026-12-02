@@ -392,6 +392,7 @@ public partial class PanelWindow : Window
         }
         _channelCoordinator = new SpecialChannelCoordinator(_store, _settings, () => _latestOrgPeople);
         _channelCoordinator.DataChanged += _ => Dispatcher.BeginInvoke(UpdateFooter);
+        _channelCoordinator.RescanStoredNotes();
         SetStoreButtons(true);
         _watcher.PermitAccount(account);
         EmbedPending();

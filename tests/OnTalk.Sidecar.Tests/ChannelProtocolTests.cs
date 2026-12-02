@@ -188,6 +188,49 @@ public sealed class ChannelProtocolTests : IDisposable
         Assert.Equal(ChannelIngestStatus.Rejected, rejectedSpoof.Status);
     }
 
+    [Fact]
+    public void 지시_쪽지를_채널초대보다_먼저_열었어도_보관쪽지_재스캔으로_자동_복구된다()
+    {
+        var admin = Profile("admin01", "홍관리", "과장", "총무과");
+        var reporterOrg = new ContactPerson("k1", "임보고", "지방행정주사/주무관", ["OO구청", "교통국", "주차관리과"]);
+        var cid = Guid.NewGuid().ToString("N");
+        var ch = new SpecialChannel(
+            cid, "주차점검 채널", "설명", ChannelStatus.Active, 1, 1, ChannelCrypto.GenerateChannelKey(),
+            admin.LoginId, admin.DisplayIdentity, admin.Name, Now, Now,
+            [
+                admin.ToMember(cid, ChannelRole.Admin | ChannelRole.Director, isCreator: true),
+                ChannelMember.FromContactPerson(cid, reporterOrg, ChannelRole.Reporter),
+            ]);
+
+        var directive = new ChannelDirective(
+            Guid.NewGuid().ToString("N"), cid, admin.DisplayIdentity, admin.LoginId, admin.Name,
+            "현장 점검 지시", "오늘 오후까지 보고 바랍니다.", DirectivePriority.Urgent,
+            Now.AddDays(1), DirectiveStatus.Open, SyncState.Sent, 1, [], [], Now.AddMinutes(5), Now.AddMinutes(5));
+
+        var syncPkt = ChannelProtocol.BuildChannelSync(ch, admin, Now);
+        var dirPkt = ChannelProtocol.BuildDirectiveUpsert(ch, directive, admin, Now.AddMinutes(5));
+
+        // 보고자가 지시 쪽지를 먼저 열고, 나중에 초대 쪽지를 열어 note 테이블에 역순으로 저장된 상황
+        using var repStore = ProfileStore.Open(_root, "rep_oob");
+        repStore.SaveReceived(new ReceivedNote(admin.Name, "과장 | 총무과", "오후 3:05", new NoteTime(Now.AddMinutes(5), true), 2, dirPkt.NoteBody, []), Now.AddMinutes(6));
+        repStore.SaveReceived(new ReceivedNote(admin.Name, "과장 | 총무과", "오후 3:00", new NoteTime(Now, true), 2, syncPkt.NoteBody, []), Now.AddMinutes(7));
+
+        var summary = repStore.RescanStoredNotesForChannels(Now.AddMinutes(8));
+        Assert.Equal(2, summary.FoundNotes);
+        Assert.Equal(2, summary.AppliedCount);
+        Assert.Equal(0, summary.RejectedCount);
+
+        var loadedChannel = repStore.GetChannel(cid);
+        Assert.NotNull(loadedChannel);
+        Assert.Single(repStore.GetDirectives(cid));
+
+        // 보고자가 프로필을 축약 입력('주무관', '주차관리과')해도 조직도 전체 경로와 자동 매칭된다
+        var shortProfile = new ChannelUserProfile("rep_oob", "임보고", "주무관", ["주차관리과"]);
+        var matched = loadedChannel!.FindMember(shortProfile);
+        Assert.NotNull(matched);
+        Assert.True(ChannelPermissions.IsReporter(matched));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);

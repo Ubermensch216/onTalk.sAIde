@@ -244,7 +244,18 @@ public static class ChannelProtocol
     public static bool VerifySenderName(string? observedOnTalkSenderName, PacketSender packetSender)
     {
         if (string.IsNullOrWhiteSpace(observedOnTalkSenderName)) return true;
-        return string.Equals(observedOnTalkSenderName.Trim(), packetSender.Name.Trim(), StringComparison.Ordinal);
+        var observed = observedOnTalkSenderName.Trim();
+        var pktName = packetSender.Name.Trim();
+        if (pktName.Length == 0) return true;
+        // 발신자가 아직 프로필 이름을 설정하지 않아 LoginId가 들어간 경우는 허용(암호키+권한으로 검증).
+        if (!string.IsNullOrWhiteSpace(packetSender.LoginId) &&
+            string.Equals(pktName, packetSender.LoginId.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return string.Equals(observed, pktName, StringComparison.Ordinal) ||
+               observed.Contains(pktName, StringComparison.Ordinal) ||
+               pktName.Contains(observed, StringComparison.Ordinal);
     }
 
     /// <summary>채널 동기화(CH_SYNC) 수신자: 채널 내 본인 제외 전체 활성 참여자(또는 재전송 대상).</summary>
