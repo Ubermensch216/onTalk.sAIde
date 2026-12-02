@@ -17,6 +17,19 @@ public sealed record PacketSender(
         user.Name.Length > 0 ? user.Name : user.LoginId,
         user.Title,
         user.Organization);
+
+    /// <summary>
+    /// 채널 안에서 보내는 패킷의 발신자. 내 프로필(직접 입력한 짧은 직급·소속일 수 있음) 대신
+    /// 채널 참여자 명부에 기록된 신원을 그대로 실어 보내야 받는 쪽이 같은 참여자로 정확히 찾는다.
+    /// </summary>
+    public static PacketSender ForChannel(SpecialChannel channel, ChannelUserProfile user)
+    {
+        var member = channel.FindMember(user);
+        return member is null
+            ? FromProfile(user)
+            : new(member.DisplayIdentity, user.LoginId, member.Name.Length > 0 ? member.Name : user.Name,
+                member.Title, member.Organization);
+    }
 }
 
 public sealed record PacketAttachment(
@@ -131,7 +144,7 @@ public static class ChannelProtocol
             mid,
             channel.Id,
             now,
-            PacketSender.FromProfile(sender),
+            PacketSender.ForChannel(channel, sender),
             channel.Name,
             channel.Description,
             (int)channel.Status,
@@ -168,7 +181,7 @@ public static class ChannelProtocol
             mid,
             channel.Id,
             now,
-            PacketSender.FromProfile(sender),
+            PacketSender.ForChannel(channel, sender),
             directive.Id,
             directive.Title,
             directive.Content,
@@ -198,7 +211,7 @@ public static class ChannelProtocol
             mid,
             channel.Id,
             now,
-            PacketSender.FromProfile(sender),
+            PacketSender.ForChannel(channel, sender),
             report.DirectiveId,
             (int)report.Status,
             report.ResultText,
@@ -225,7 +238,7 @@ public static class ChannelProtocol
             mid,
             channel.Id,
             now,
-            PacketSender.FromProfile(sender),
+            PacketSender.ForChannel(channel, sender),
             report.DirectiveId,
             report.ReporterIdentity,
             (int)report.Status,
@@ -311,6 +324,35 @@ public static class ChannelProtocol
             .GroupBy(m => m.DisplayIdentity, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First().ToContactPerson())
             .ToList();
+    }
+
+    /// <summary>
+    /// 온톡 '받는 사람 추가' 검색 결과에서 정확 일치(이름·직급·소속 전체)가 없을 때 쓰는 보조 판정.
+    /// 개설자처럼 프로필을 직접 입력해 직급이 '주무관', 소속이 '총무과'처럼 짧게 기록된 참여자도 찾도록
+    /// 이름은 정확히, 직급은 서로 포함 관계, 소속은 한 단계라도 겹치면 같은 사람으로 본다.
+    /// 호출하는 쪽에서 검색 결과 가운데 정확히 한 명일 때만 사용해야 한다.
+    /// </summary>
+    public static bool LooseRecipientMatch(ContactPerson person, Recipient candidate)
+    {
+        if (!string.Equals(person.Name.Trim(), candidate.Name.Trim(), StringComparison.Ordinal)) return false;
+
+        var wantTitle = person.Title.Trim();
+        var gotTitle = candidate.Title.Trim();
+        var titleOk = wantTitle.Length == 0 || gotTitle.Length == 0 ||
+                      gotTitle.Contains(wantTitle, StringComparison.OrdinalIgnoreCase) ||
+                      wantTitle.Contains(gotTitle, StringComparison.OrdinalIgnoreCase);
+        if (!titleOk) return false;
+
+        static string[] Segments(IEnumerable<string> values) => values
+            .SelectMany(v => v.Split(['/', '|', '·', '>', ',', ' ', ' '],
+                StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            .ToArray();
+        var want = Segments(person.Organization);
+        if (want.Length == 0) return true;
+        var got = Segments(candidate.Details);
+        if (got.Length == 0) return true;
+        return want.Any(w => got.Any(g =>
+            g.Contains(w, StringComparison.OrdinalIgnoreCase) || w.Contains(g, StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>보고 검토(RPT_REVIEW) 수신자: 해당 보고자 + 모든 채널 관리자 (본인 제외).</summary>

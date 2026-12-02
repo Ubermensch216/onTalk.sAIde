@@ -93,13 +93,20 @@ public sealed class ChannelEditDialog : Window
         {
             // 개설자는 자동으로 개설자 관리자(IsCreator + Admin)가 된다.
             var creator = _me.ToMember("new", ChannelRole.Admin | ChannelRole.Director, isCreator: true);
+            // 프로필은 '주무관', '총무과'처럼 짧게 직접 입력했을 수 있다. 다른 참여자가 보고·회신 쪽지를 보낼 때
+            // 온톡 '받는 사람 추가'에서 정확히 찾도록, 관찰된 온톡 조직도에서 본인 항목이 하나로 좁혀지면 그 값으로 기록한다.
+            var self = new ContactPerson("me", _me.Name, _me.Title, _me.Organization);
+            var observed = coordinator.GetOrgCandidates()
+                .Where(p => ChannelProtocol.LooseRecipientMatch(self, new Recipient(p.Name, p.Title, p.Organization)))
+                .ToList();
+            var exactSelf = observed.Count == 1 ? observed[0] : null;
             _members.Add(new MemberDraft
             {
-                DisplayIdentity = creator.DisplayIdentity,
+                DisplayIdentity = exactSelf?.DisplayIdentity ?? creator.DisplayIdentity,
                 LoginId = creator.LoginId,
-                Name = creator.Name,
-                Title = creator.Title,
-                Organization = creator.Organization,
+                Name = exactSelf?.Name ?? creator.Name,
+                Title = exactSelf?.Title ?? creator.Title,
+                Organization = exactSelf?.Organization ?? creator.Organization,
                 IsCreator = true,
                 IsAdmin = true,
                 IsDirector = true,

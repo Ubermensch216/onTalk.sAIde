@@ -36,7 +36,8 @@ public static class GroupNoteDispatcher
         Action<int, int, string>? onProgress = null,
         CancellationToken cancellationToken = default,
         IReadOnlyList<string>? attachments = null,
-        bool sms = false)
+        bool sms = false,
+        Func<ContactPerson, Recipient, bool>? fallbackMatch = null)
     {
         attachments ??= [];
         if (NoteAttachments.Validate(attachments) is { } attachProblem)
@@ -50,7 +51,7 @@ public static class GroupNoteDispatcher
         if (string.IsNullOrWhiteSpace(final) || NoteBytes.Count(final) > NoteBytes.Limit)
             return Task.FromResult(new GroupNoteOutcome(GroupNoteResult.Stopped, false, 0, "본문이 비어 있거나 4000바이트를 넘습니다."));
         if (reservation is { } r) reservation = new DateTime(r.Year, r.Month, r.Day, r.Hour, r.Minute, 0);
-        return Task.Run(() => Execute(people, final, reservation, send, log, automation, onProgress, cancellationToken, attachments, sms));
+        return Task.Run(() => Execute(people, final, reservation, send, log, automation, onProgress, cancellationToken, attachments, sms, fallbackMatch));
     }
 
     private static GroupNoteOutcome Execute(
@@ -63,7 +64,8 @@ public static class GroupNoteDispatcher
         Action<int, int, string>? onProgress,
         CancellationToken cancellationToken,
         IReadOnlyList<string> attachments,
-        bool sms)
+        bool sms,
+        Func<ContactPerson, Recipient, bool>? fallbackMatch)
     {
         var total = people.Count;
         GroupNoteOutcome Stop(int added, string message) => new(GroupNoteResult.Stopped, false, added, message);
@@ -92,6 +94,9 @@ public static class GroupNoteDispatcher
                 return Stop(names.Count, $"{prefix}: 수신자 검색 중 멈췄습니다({ExplainAction(found.Status)}). 보내지 않았습니다.");
             }
             var matches = found.Rows.Where(row => PreparedRecipientMatch.Matches(person, row.ToRecipient())).ToList();
+            // 정확 일치가 없을 때만 호출자가 준 보조 규칙을 쓴다. 보조 규칙도 한 명으로 좁혀질 때만 넣는다.
+            if (matches.Count == 0 && fallbackMatch is not null)
+                matches = found.Rows.Where(row => fallbackMatch(person, row.ToRecipient())).ToList();
             if (matches.Count != 1)
             {
                 automation.CloseUserSearchWindow(found.SearchWindow);

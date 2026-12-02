@@ -231,6 +231,58 @@ public sealed class ChannelProtocolTests : IDisposable
         Assert.True(ChannelPermissions.IsReporter(matched));
     }
 
+    [Fact]
+    public void 프로필을_축약입력한_보고자의_보고도_지시자에게_반영된다()
+    {
+        var admin = Profile("admin01", "홍관리", "과장", "총무과");
+        var directorOrg = new ContactPerson("d1", "이지시", "지방행정사무관/팀장", ["OO구청", "교통국", "주차관리과"]);
+        var reporterOrg = new ContactPerson("r1", "임보고", "지방행정주사/주무관", ["OO구청", "교통국", "주차관리과"]);
+        var cid = Guid.NewGuid().ToString("N");
+        var ch = new SpecialChannel(
+            cid, "주차점검 채널", "", ChannelStatus.Active, 1, 1, ChannelCrypto.GenerateChannelKey(),
+            admin.LoginId, admin.DisplayIdentity, admin.Name, Now, Now,
+            [
+                admin.ToMember(cid, ChannelRole.Admin, isCreator: true),
+                ChannelMember.FromContactPerson(cid, directorOrg, ChannelRole.Director),
+                ChannelMember.FromContactPerson(cid, reporterOrg, ChannelRole.Reporter),
+            ]);
+        using var dirStore = ProfileStore.Open(_root, "dir_short");
+        dirStore.SaveChannel(ch);
+        var directive = new ChannelDirective(
+            Guid.NewGuid().ToString("N"), cid, ChannelMember.FromContactPerson(cid, directorOrg, ChannelRole.Director).DisplayIdentity,
+            "dir_short", "이지시", "점검 지시", "보고 바랍니다.", DirectivePriority.Normal, null,
+            DirectiveStatus.Open, SyncState.Sent, 1, [], [], Now, Now);
+        dirStore.SaveDirective(directive);
+
+        // 보고자는 프로필을 '주무관' / '주차관리과'로 짧게 입력했다.
+        var shortReporter = new ChannelUserProfile("rep_short", "임보고", "주무관", ["주차관리과"]);
+        var myMember = ch.FindMember(shortReporter)!;
+        var report = new ChannelReport(
+            ChannelReport.BuildId(directive.Id, myMember.DisplayIdentity), directive.Id, cid,
+            myMember.DisplayIdentity, "rep_short", myMember.Name, myMember.Title, myMember.OrgLabel,
+            ReportStatus.Submitted, "완료", "", SyncState.PendingSend, 1, [], Now, Now, null, Now);
+
+        // 패킷 발신자는 프로필이 아니라 채널 명부의 신원으로 실려야 한다.
+        var pkt = ChannelProtocol.BuildReportSubmit(ch, report, shortReporter, Now.AddMinutes(1));
+        var applied = dirStore.IngestChannelPacket(pkt.NoteBody, "임보고", null, Now.AddMinutes(2));
+        Assert.Equal(ChannelIngestStatus.Applied, applied.Status);
+        Assert.Equal(ReportStatus.Submitted, dirStore.GetReport(report.Id)!.Status);
+    }
+
+    [Fact]
+    public void 직접입력한_개설자_정보도_온톡_검색결과와_느슨하게_매칭된다()
+    {
+        var typedCreator = new ContactPerson("sc:x", "홍관리", "주무관", ["총무과"]);
+        var onTalkRow = new Recipient("홍관리", "지방행정주사/주무관", ["OO구청", "행정국", "총무과"]);
+        Assert.False(PreparedRecipientMatch.Matches(typedCreator, onTalkRow)); // 기존 엄격 규칙은 실패
+        Assert.True(ChannelProtocol.LooseRecipientMatch(typedCreator, onTalkRow));
+
+        Assert.True(ChannelProtocol.LooseRecipientMatch(new ContactPerson("sc:y", "홍관리", "", []), onTalkRow));
+        Assert.False(ChannelProtocol.LooseRecipientMatch(typedCreator, onTalkRow with { Name = "홍관리2" }));
+        Assert.False(ChannelProtocol.LooseRecipientMatch(typedCreator, onTalkRow with { Details = ["OO구청", "교통국", "주차관리과"] }));
+        Assert.False(ChannelProtocol.LooseRecipientMatch(typedCreator, onTalkRow with { Title = "팀장" }));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);

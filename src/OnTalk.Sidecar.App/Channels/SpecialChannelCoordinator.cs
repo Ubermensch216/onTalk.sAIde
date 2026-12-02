@@ -150,12 +150,21 @@ public sealed class SpecialChannelCoordinator
         var confirm = ConfirmSend(owner, "채널 설정 배포(CH_SYNC)", channel.Name, recipients, packet.ByteCount, [],
             $"채널 ‘{channel.Name}’ 설정(v{channel.Revision}, 참여자 {channel.ActiveMembers.Count}명)을 암호화해 배포합니다.");
         if (!confirm)
+        {
+            // 새로 연 채널은 발송을 취소해도 로컬에는 남겨 목록에서 사라지지 않게 한다(관리자 화면에서 다시 배포 가능).
+            if (_store.GetChannel(channel.Id) is null)
+            {
+                _store.SaveChannel(channel);
+                DataChanged?.Invoke(null);
+                return new(false, false, $"채널 ‘{channel.Name}’을(를) 로컬에 저장했습니다. 참여자 배포 쪽지는 보내지 않았습니다.");
+            }
             return new(false, false, "사용자가 발송을 취소했습니다.");
+        }
 
         _store.SaveChannel(channel);
         var outcome = await GroupNoteDispatcher.RunAsync(
             recipients, packet.NoteBody, reservation: null, send: true,
-            _store, _automation, onProgress, ct);
+            _store, _automation, onProgress, ct, fallbackMatch: ChannelProtocol.LooseRecipientMatch);
 
         if (outcome.Result == GroupNoteResult.Sent)
         {
@@ -210,7 +219,7 @@ public sealed class SpecialChannelCoordinator
 
         var outcome = await GroupNoteDispatcher.RunAsync(
             recipients, packet.NoteBody, reservation: null, send: true,
-            _store, _automation, onProgress, ct, attachmentPaths);
+            _store, _automation, onProgress, ct, attachmentPaths, fallbackMatch: ChannelProtocol.LooseRecipientMatch);
 
         if (outcome.Result == GroupNoteResult.Sent)
         {
@@ -266,7 +275,7 @@ public sealed class SpecialChannelCoordinator
 
         var outcome = await GroupNoteDispatcher.RunAsync(
             recipients, packet.NoteBody, reservation: null, send: true,
-            _store, _automation, onProgress, ct, attachmentPaths);
+            _store, _automation, onProgress, ct, attachmentPaths, fallbackMatch: ChannelProtocol.LooseRecipientMatch);
 
         if (outcome.Result == GroupNoteResult.Sent)
         {
@@ -313,7 +322,7 @@ public sealed class SpecialChannelCoordinator
         _store.SaveReport(pending);
         var outcome = await GroupNoteDispatcher.RunAsync(
             recipients, packet.NoteBody, reservation: null, send: true,
-            _store, _automation, onProgress, ct);
+            _store, _automation, onProgress, ct, fallbackMatch: ChannelProtocol.LooseRecipientMatch);
 
         if (outcome.Result == GroupNoteResult.Sent)
         {

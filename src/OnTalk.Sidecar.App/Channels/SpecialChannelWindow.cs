@@ -245,7 +245,9 @@ public sealed class SpecialChannelWindow : Window
         {
             if (ingest is { Status: ChannelIngestStatus.Applied })
             {
-                if (!string.IsNullOrWhiteSpace(ingest.ChannelId) && _selectedChannelId is null)
+                // 새 채널 초대·설정 패킷이 들어오면 그 채널로 바로 전환해 기존 채널에 머물러 있지 않게 한다.
+                if (!string.IsNullOrWhiteSpace(ingest.ChannelId) &&
+                    (_selectedChannelId is null || ingest.PacketType == ChannelPacketType.ChannelSync))
                     _selectedChannelId = ingest.ChannelId;
                 SetStatus(ingest.Summary, true);
             }
@@ -279,10 +281,24 @@ public sealed class SpecialChannelWindow : Window
     {
         if (preparation.People.Count == 0) return;
         var me = _coordinator.GetCurrentUserProfile();
-        var selectedChannel = _selectedChannelId is not null ? _coordinator.Store.GetChannel(_selectedChannelId) : null;
-        if (selectedChannel is not null && ChannelPermissions.IsAdmin(selectedChannel.FindMember(me)))
+        // 예전에는 '현재 선택된 채널'(목록 첫 채널이 자동 선택됨)에 무조건 추가해 새 채널을 열 수 없었다.
+        // 관리자 권한이 있는 채널이 있으면 새 채널 개설과 기존 채널 추가 중 사용자가 고르게 한다.
+        var adminChannels = _coordinator.Store.GetChannels()
+            .Where(c => c.Status == ChannelStatus.Active && ChannelPermissions.IsAdmin(c.FindMember(me)))
+            .ToList();
+
+        string? targetId = "";
+        if (adminChannels.Count > 0)
         {
-            var dlg = new ChannelEditDialog(_coordinator, selectedChannel, preparation.People) { Owner = this };
+            targetId = PickChannelForPeople(adminChannels, preparation.People.Count, _coordinator.CanCreateChannel);
+            if (targetId is null) return;
+        }
+
+        if (targetId.Length > 0 && adminChannels.FirstOrDefault(c => c.Id == targetId) is { } targetChannel)
+        {
+            _selectedChannelId = targetChannel.Id;
+            ReloadAll();
+            var dlg = new ChannelEditDialog(_coordinator, targetChannel, preparation.People) { Owner = this };
             if (dlg.ShowDialog() == true && dlg.ResultChannel is { } updated)
             {
                 await RunDispatchAsync((onProgress, ct) =>
@@ -302,6 +318,69 @@ public sealed class SpecialChannelWindow : Window
                 "선택한 직원을 추가할 관리자 권한 채널이 없거나 채널 개설 권한이 없습니다.\n[관리 → 스페셜 채널 권한]에서 관리자 권한을 확인하세요.",
                 "스페셜 채널", MessageBoxButton.OK, MessageBoxImage.Information);
         }
+    }
+
+    /// <summary>조직도에서 넘어온 직원을 새 채널로 열지, 관리 중인 어느 채널에 추가할지 고른다. 새 채널이면 "", 취소면 null.</summary>
+    private string? PickChannelForPeople(IReadOnlyList<SpecialChannel> adminChannels, int peopleCount, bool canCreate)
+    {
+        string? picked = null;
+        var dlg = new Window
+        {
+            Title = "스페셜 채널 선택",
+            Width = 440,
+            SizeToContent = SizeToContent.Height,
+            MaxHeight = 560,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            Style = (Style)FindResource("AppWindow"),
+        };
+        var stack = new StackPanel { Margin = new Thickness(18) };
+        stack.Children.Add(new TextBlock
+        {
+            Text = $"선택한 직원 {peopleCount}명을 어디에 넣을까요?",
+            Style = (Style)FindResource("SectionTitle"),
+        });
+
+        if (canCreate)
+        {
+            var newBtn = new Button
+            {
+                Content = "+ 새 채널 개설",
+                Style = (Style)FindResource("PrimaryButton"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(0, 4, 0, 12),
+            };
+            newBtn.Click += (_, _) => { picked = ""; dlg.DialogResult = true; };
+            stack.Children.Add(newBtn);
+        }
+
+        stack.Children.Add(new TextBlock
+        {
+            Text = "기존 채널에 참여자로 추가",
+            Style = (Style)FindResource("Caption"),
+            Margin = new Thickness(0, 0, 0, 4),
+        });
+        var list = new StackPanel();
+        foreach (var ch in adminChannels)
+        {
+            var btn = new Button
+            {
+                Content = $"{ch.Name}  (참여자 {ch.ActiveMembers.Count}명)",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 6),
+            };
+            var id = ch.Id;
+            btn.Click += (_, _) => { picked = id; dlg.DialogResult = true; };
+            list.Children.Add(btn);
+        }
+        stack.Children.Add(new ScrollViewer { Content = list, MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+
+        var cancel = new Button { Content = "취소", MinWidth = 76, IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+        stack.Children.Add(cancel);
+        dlg.Content = stack;
+        return dlg.ShowDialog() == true ? picked : null;
     }
 
     private async Task OpenCreateChannelAsync(IReadOnlyList<ContactPerson>? preloadedOrgPeople = null)

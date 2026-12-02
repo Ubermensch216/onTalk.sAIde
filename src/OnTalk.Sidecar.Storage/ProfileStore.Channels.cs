@@ -687,9 +687,7 @@ public sealed partial class ProfileStore
             if (payload.Revision < existing.Revision)
                 return new(ChannelIngestStatus.StaleRevisionIgnored, ChannelPacketType.ChannelSync, payload.ChannelId, existing.Name, payload.ChannelId, "더 최신 채널 설정이 이미 반영되어 있습니다.");
 
-            var actor = existing.Members.FirstOrDefault(m => m.Active && m.MatchesIdentity(payload.Sender.Identity));
-            if (actor is null && !string.IsNullOrWhiteSpace(payload.Sender.LoginId))
-                actor = existing.Members.FirstOrDefault(m => m.Active && m.MatchesIdentity(payload.Sender.LoginId));
+            var actor = FindSenderMember(existing, payload.Sender);
             if (actor is null)
                 return new(ChannelIngestStatus.Rejected, ChannelPacketType.ChannelSync, payload.ChannelId, existing.Name, null, "", "채널 관리자가 아닌 발신자의 설정 변경 패킷입니다.");
 
@@ -705,7 +703,11 @@ public sealed partial class ProfileStore
             var memberError = ChannelPermissions.ValidateMembers(members);
             if (memberError is not null)
                 return new(ChannelIngestStatus.Rejected, ChannelPacketType.ChannelSync, payload.ChannelId, payload.Name, null, "", memberError);
-            var senderMember = members.FirstOrDefault(m => m.Active && (m.MatchesIdentity(payload.Sender.Identity) || (!string.IsNullOrWhiteSpace(payload.Sender.LoginId) && m.MatchesIdentity(payload.Sender.LoginId))));
+            var senderMember = FindSenderMember(
+                new SpecialChannel(payload.ChannelId, payload.Name, payload.Description, (ChannelStatus)payload.Status,
+                    payload.Revision, payload.KeyVersion, keyBytes, payload.CreatorLoginId, payload.CreatorIdentity,
+                    payload.CreatorName, payload.CreatedAt, payload.SentAt, members),
+                payload.Sender);
             if (!ChannelPermissions.IsAdmin(senderMember))
                 return new(ChannelIngestStatus.Rejected, ChannelPacketType.ChannelSync, payload.ChannelId, payload.Name, null, "", "관리자가 아닌 발신자의 채널 초대 패킷입니다.");
         }
@@ -923,11 +925,9 @@ public sealed partial class ProfileStore
             var byLogin = channel.Members.FirstOrDefault(m => m.Active && m.MatchesIdentity(sender.LoginId));
             if (byLogin is not null) return byLogin;
         }
-        return channel.Members.FirstOrDefault(m =>
-            m.Active &&
-            string.Equals(m.Name.Trim(), sender.Name.Trim(), StringComparison.Ordinal) &&
-            string.Equals(m.Title.Trim(), sender.Title.Trim(), StringComparison.Ordinal) &&
-            m.Organization.SequenceEqual(sender.Organization, StringComparer.Ordinal));
+        // 구버전은 발신자 신원을 참여자 명부가 아닌 본인 프로필(직접 입력한 짧은 직급·소속)로 보냈다.
+        // 채널 키로 복호화된 패킷이므로 이름·직급·소속 유연 일치(동명이인이 없을 때)로 참여자를 찾는다.
+        return channel.FindMember(new ChannelUserProfile(sender.LoginId, sender.Name, sender.Title, sender.Organization));
     }
 
     private void RecordPacketReceivedCore(
