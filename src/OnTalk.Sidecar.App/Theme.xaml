@@ -563,14 +563,15 @@
     </Style>
 
     <!-- 알약 탭: 온톡의 받은 쪽지/보낸 쪽지 탭과 같은 모양 -->
+    <!-- 탭 안쪽 내용은 TabItem의 글자색을 물려받으므로, 선택 탭의 흰 글자는 머리글(Pill)에만 준다. -->
     <Style x:Key="PillTabItem" TargetType="TabItem">
-        <Setter Property="Foreground" Value="{StaticResource Muted}" />
+        <Setter Property="Foreground" Value="{StaticResource TextStrong}" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TabItem">
-                    <Border x:Name="Pill" Background="Transparent" CornerRadius="{DynamicResource TabRadius}" Height="{DynamicResource TabHeight}" SnapsToDevicePixels="True">
+                    <Border x:Name="Pill" Background="Transparent" TextElement.Foreground="{StaticResource Muted}" CornerRadius="{DynamicResource TabRadius}" Height="{DynamicResource TabHeight}" SnapsToDevicePixels="True">
                         <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
@@ -579,7 +580,7 @@
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="Pill" Property="Background" Value="{StaticResource Accent}" />
-                            <Setter Property="Foreground" Value="White" />
+                            <Setter TargetName="Pill" Property="TextElement.Foreground" Value="White" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
